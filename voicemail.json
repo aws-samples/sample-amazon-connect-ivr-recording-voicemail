@@ -32,6 +32,14 @@
           "y": 117.6
         }
       },
+      "5e23d545-c725-4cb3-b957-ca314d862b4f": {
+        "position": {
+          "x": 655.2,
+          "y": 326.4
+        },
+        "toCustomer": true,
+        "fromCustomer": true
+      },
       "4a433176-5687-4323-8d6e-0e16e8bcbcd6": {
         "position": {
           "x": 434.4,
@@ -54,6 +62,28 @@
         "dynamicParams": [
           "phoneNumber"
         ]
+      },
+      "4785bd6b-947f-4f45-aac5-8ab2b8519f37": {
+        "position": {
+          "x": 658.4,
+          "y": 556
+        }
+      },
+      "01b72c74-c813-48ea-add2-ad115536aa46": {
+        "position": {
+          "x": 664,
+          "y": 796
+        },
+        "parameters": {
+          "Attributes": {
+            "voicemail-start-timestamp": {
+              "useDynamic": true
+            }
+          }
+        },
+        "dynamicParams": [
+          "voicemail-start-timestamp"
+        ]
       }
     },
     "Annotations": [
@@ -71,12 +101,27 @@
           "height": 295,
           "width": 300
         }
+      },
+      {
+        "type": "default",
+        "id": "975d04f8-9ed4-481a-8963-074b3d48ccf8",
+        "content": "Used to generate a timestamp.",
+        "actionId": "",
+        "isFolded": false,
+        "position": {
+          "x": 479,
+          "y": 830
+        },
+        "size": {
+          "height": 295,
+          "width": 300
+        }
       }
     ],
     "name": "Voicemail",
     "description": "",
     "type": "contactFlow",
-    "status": "published",
+    "status": "SAVED",
     "hash": {}
   },
   "Actions": [
@@ -114,6 +159,7 @@
     },
     {
       "Parameters": {
+        "SkipWhenDTMFBufferEnabled": "false",
         "SSML": "<speak>\n  <say-as interpret-as=\"expletive\">beep</say-as>\n</speak>"
       },
       "Identifier": "d63261bd-73a7-4184-a759-594fd42d0d9b",
@@ -138,11 +184,38 @@
       "Identifier": "75b2f3b7-c2e6-449d-85d0-48ce46072092",
       "Type": "UpdateContactRecordingBehavior",
       "Transitions": {
-        "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b"
+        "NextAction": "5e23d545-c725-4cb3-b957-ca314d862b4f"
       }
     },
     {
       "Parameters": {
+        "MediaStreamingState": "Enabled",
+        "MediaStreamType": "Audio",
+        "Participants": [
+          {
+            "ParticipantType": "Customer",
+            "MediaDirections": [
+              "To",
+              "From"
+            ]
+          }
+        ]
+      },
+      "Identifier": "5e23d545-c725-4cb3-b957-ca314d862b4f",
+      "Type": "UpdateContactMediaStreamingBehavior",
+      "Transitions": {
+        "NextAction": "",
+        "Errors": [
+          {
+            "NextAction": "4785bd6b-947f-4f45-aac5-8ab2b8519f37",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Parameters": {
+        "SkipWhenDTMFBufferEnabled": "false",
         "Text": "Sorry, we cannot take your call at the moment, please leave a message after the tone."
       },
       "Identifier": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
@@ -173,6 +246,51 @@
         "Errors": [
           {
             "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Parameters": {
+        "MediaStreamingState": "Disabled",
+        "Participants": [
+          {
+            "ParticipantType": "Customer",
+            "MediaDirections": [
+              "To",
+              "From"
+            ]
+          }
+        ],
+        "MediaStreamType": "Audio"
+      },
+      "Identifier": "4785bd6b-947f-4f45-aac5-8ab2b8519f37",
+      "Type": "UpdateContactMediaStreamingBehavior",
+      "Transitions": {
+        "NextAction": "",
+        "Errors": [
+          {
+            "NextAction": "01b72c74-c813-48ea-add2-ad115536aa46",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Parameters": {
+        "Attributes": {
+          "voicemail-start-timestamp": "$.MediaStreams.Customer.Audio.StopTimestamp"
+        },
+        "TargetContact": "Current"
+      },
+      "Identifier": "01b72c74-c813-48ea-add2-ad115536aa46",
+      "Type": "UpdateContactAttributes",
+      "Transitions": {
+        "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b",
+        "Errors": [
+          {
+            "NextAction": "",
             "ErrorType": "NoMatchingError"
           }
         ]
