@@ -20,24 +20,6 @@
         },
         "conditionMetadata": []
       },
-      "d63261bd-73a7-4184-a759-594fd42d0d9b": {
-        "position": {
-          "x": 955.2,
-          "y": 118.4
-        }
-      },
-      "75b2f3b7-c2e6-449d-85d0-48ce46072092": {
-        "position": {
-          "x": 696,
-          "y": 117.6
-        }
-      },
-      "4a433176-5687-4323-8d6e-0e16e8bcbcd6": {
-        "position": {
-          "x": 434.4,
-          "y": 119.2
-        }
-      },
       "Set the voicemail attributes": {
         "position": {
           "x": 177.6,
@@ -54,6 +36,47 @@
         "dynamicParams": [
           "phoneNumber"
         ]
+      },
+      "d63261bd-73a7-4184-a759-594fd42d0d9b": {
+        "position": {
+          "x": 955.2,
+          "y": 118.4
+        }
+      },
+      "4a433176-5687-4323-8d6e-0e16e8bcbcd6": {
+        "position": {
+          "x": 434.4,
+          "y": 119.2
+        }
+      },
+      "01b72c74-c813-48ea-add2-ad115536aa46": {
+        "position": {
+          "x": 704,
+          "y": 508
+        },
+        "parameters": {
+          "Attributes": {
+            "voicemail-start-timestamp": {
+              "useDynamic": true
+            }
+          }
+        },
+        "dynamicParams": [
+          "voicemail-start-timestamp"
+        ]
+      },
+      "75b2f3b7-c2e6-449d-85d0-48ce46072092": {
+        "position": {
+          "x": 696,
+          "y": 117.6
+        }
+      },
+      "856c1c2b-7031-4e95-87ae-5e8522e68ad7": {
+        "position": {
+          "x": 701.6,
+          "y": 293.6
+        },
+        "dynamicMetadata": {}
       }
     },
     "Annotations": [
@@ -66,6 +89,21 @@
         "position": {
           "x": 234,
           "y": 367
+        },
+        "size": {
+          "height": 295,
+          "width": 300
+        }
+      },
+      {
+        "type": "default",
+        "id": "975d04f8-9ed4-481a-8963-074b3d48ccf8",
+        "content": "Used to generate a timestamp.",
+        "actionId": "",
+        "isFolded": false,
+        "position": {
+          "x": 479,
+          "y": 830
         },
         "size": {
           "height": 295,
@@ -114,6 +152,28 @@
     },
     {
       "Parameters": {
+        "Attributes": {
+          "voicemail": "true",
+          "voicemail-destination": "<a queue ARN>",
+          "phoneNumber": "$.CustomerEndpoint.Address"
+        },
+        "TargetContact": "Current"
+      },
+      "Identifier": "Set the voicemail attributes",
+      "Type": "UpdateContactAttributes",
+      "Transitions": {
+        "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+        "Errors": [
+          {
+            "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Parameters": {
+        "SkipWhenDTMFBufferEnabled": "false",
         "SSML": "<speak>\n  <say-as interpret-as=\"expletive\">beep</say-as>\n</speak>"
       },
       "Identifier": "d63261bd-73a7-4184-a759-594fd42d0d9b",
@@ -130,19 +190,7 @@
     },
     {
       "Parameters": {
-        "RecordingBehavior": {
-          "RecordedParticipants": [],
-          "IVRRecordingBehavior": "Enabled"
-        }
-      },
-      "Identifier": "75b2f3b7-c2e6-449d-85d0-48ce46072092",
-      "Type": "UpdateContactRecordingBehavior",
-      "Transitions": {
-        "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b"
-      }
-    },
-    {
-      "Parameters": {
+        "SkipWhenDTMFBufferEnabled": "false",
         "Text": "Sorry, we cannot take your call at the moment, please leave a message after the tone."
       },
       "Identifier": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
@@ -160,19 +208,50 @@
     {
       "Parameters": {
         "Attributes": {
-          "voicemail": "true",
-          "voicemail-destination": "<a queue ARN>",
-          "phoneNumber": "$.CustomerEndpoint.Address"
+          "voicemail-start-timestamp": "$.External.timestamp"
         },
         "TargetContact": "Current"
       },
-      "Identifier": "Set the voicemail attributes",
+      "Identifier": "01b72c74-c813-48ea-add2-ad115536aa46",
       "Type": "UpdateContactAttributes",
       "Transitions": {
-        "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+        "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b",
         "Errors": [
           {
-            "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+            "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b",
+            "ErrorType": "NoMatchingError"
+          }
+        ]
+      }
+    },
+    {
+      "Parameters": {
+        "RecordingBehavior": {
+          "RecordedParticipants": [],
+          "IVRRecordingBehavior": "Enabled"
+        }
+      },
+      "Identifier": "75b2f3b7-c2e6-449d-85d0-48ce46072092",
+      "Type": "UpdateContactRecordingBehavior",
+      "Transitions": {
+        "NextAction": "856c1c2b-7031-4e95-87ae-5e8522e68ad7"
+      }
+    },
+    {
+      "Parameters": {
+        "InvocationTimeLimitSeconds": "3",
+        "InvocationType": "SYNCHRONOUS",
+        "ResponseValidation": {
+          "ResponseType": "STRING_MAP"
+        }
+      },
+      "Identifier": "856c1c2b-7031-4e95-87ae-5e8522e68ad7",
+      "Type": "InvokeLambdaFunction",
+      "Transitions": {
+        "NextAction": "01b72c74-c813-48ea-add2-ad115536aa46",
+        "Errors": [
+          {
+            "NextAction": "01b72c74-c813-48ea-add2-ad115536aa46",
             "ErrorType": "NoMatchingError"
           }
         ]
