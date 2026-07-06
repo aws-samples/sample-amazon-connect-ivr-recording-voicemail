@@ -334,8 +334,228 @@ Resources:
           VOICEMAIL_KMS_KEY_ARN: !If [HasVoicemailKMSKey, !Ref VoicemailBucketKMSKeyArn, '']
 
   # ---------------------------------------------------------------------------
-  # Contact flow: routes voicemail task notifications to the correct queue
+  # Timestamp Lambda
+  # Called from the voicemail capture flow to record the exact UNIX epoch
+  # (seconds) at which the caller entered the voicemail flow. This value is
+  # stored as the voicemail-start-timestamp contact attribute and later used
+  # by the voicemail processor to trim the IVR recording.
   # ---------------------------------------------------------------------------
+  TimestampFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  TimestampFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Role: !GetAtt TimestampFunctionRole.Arn
+      Code:
+        ZipFile: |
+          exports.handler = async () => ({
+            timestamp: String(Math.floor(Date.now() / 1000))
+          });
+
+  # Grant the Amazon Connect instance permission to invoke the timestamp Lambda
+  TimestampFunctionConnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt TimestampFunction.Arn
+      Principal: connect.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Ref ConnectInstanceArn
+
+  # Associate the TimestampFunction Lambda with the Connect instance so that
+  # it can be referenced in contact flows (equivalent to the "Add Lambda Function"
+  # step in the Connect console under Flows → AWS Lambda).
+  TimestampFunctionAssociation:
+    Type: AWS::Connect::IntegrationAssociation
+    Properties:
+      InstanceId: !Ref ConnectInstanceArn
+      IntegrationType: LAMBDA_FUNCTION
+      IntegrationArn: !GetAtt TimestampFunction.Arn
+
+  # ---------------------------------------------------------------------------
+  # Voicemail capture flow
+  # Deployed directly from CFN with the TimestampFunction ARN injected.
+  # Flow logic:
+  #   1. Set voicemail=true, voicemail-destination, phoneNumber
+  #   2. Play greeting prompt
+  #   3. Enable IVR recording
+  #   4. Invoke TimestampFunction → store result as voicemail-start-timestamp
+  #   5. Play beep
+  #   6. GetParticipantInput (captures up to 60s of voicemail audio)
+  #   7. Disconnect
+  # ---------------------------------------------------------------------------
+  VoicemailCaptureFlow:
+    Type: AWS::Connect::ContactFlow
+    Properties:
+      InstanceArn: !Ref ConnectInstanceArn
+      Name: Voicemail
+      Type: CONTACT_FLOW
+      Content: !Sub |
+        {
+          "Version": "2019-10-30",
+          "StartAction": "Set the voicemail attributes",
+          "Metadata": {
+            "entryPointPosition": { "x": 40, "y": 40 },
+            "ActionMetadata": {
+              "73432ebc-a3db-4d0b-b9f7-80c572a70230": { "position": { "x": 1473.6, "y": 222.4 } },
+              "d725c0bd-8e25-47dd-b333-4cc15da7b4c2": { "position": { "x": 1216.8, "y": 120 }, "conditionMetadata": [] },
+              "Set the voicemail attributes": {
+                "position": { "x": 177.6, "y": 117.6 },
+                "isFriendlyName": true,
+                "parameters": { "Attributes": { "phoneNumber": { "useDynamic": true } } },
+                "dynamicParams": ["phoneNumber"]
+              },
+              "d63261bd-73a7-4184-a759-594fd42d0d9b": { "position": { "x": 955.2, "y": 118.4 } },
+              "4a433176-5687-4323-8d6e-0e16e8bcbcd6": { "position": { "x": 434.4, "y": 119.2 } },
+              "01b72c74-c813-48ea-add2-ad115536aa46": {
+                "position": { "x": 704, "y": 508 },
+                "parameters": { "Attributes": { "voicemail-start-timestamp": { "useDynamic": true } } },
+                "dynamicParams": ["voicemail-start-timestamp"]
+              },
+              "75b2f3b7-c2e6-449d-85d0-48ce46072092": { "position": { "x": 696, "y": 117.6 } },
+              "856c1c2b-7031-4e95-87ae-5e8522e68ad7": { "position": { "x": 701.6, "y": 293.6 }, "dynamicMetadata": {} }
+            },
+            "Annotations": [
+              {
+                "type": "default",
+                "id": "3becfa9b-b2c2-465e-8de5-f5d47abd33dd",
+                "content": "voicemail = true indicates this contact is a voicemail\n\nvoicemail-destination should be set to the ARN of the queue you want the notification for this voicemail to be directed.\n\nFor example, if the call was intended to go to the BasicQueue, but resulted in a voicemail, you can set voicemail-destination to the ARN of the BasicQueue (or dynamically through the use of the Queue namespace). Voicemail notifications can also be sent to agent queues for personal voicemail.\n\nphoneNumber allows to include the phone number of the customer in the task for easy contact.",
+                "actionId": "",
+                "isFolded": false,
+                "position": { "x": 234, "y": 367 },
+                "size": { "height": 295, "width": 300 }
+              }
+            ],
+            "name": "Voicemail",
+            "description": "",
+            "type": "contactFlow",
+            "status": "PUBLISHED",
+            "hash": {}
+          },
+          "Actions": [
+            {
+              "Parameters": {},
+              "Identifier": "73432ebc-a3db-4d0b-b9f7-80c572a70230",
+              "Type": "DisconnectParticipant",
+              "Transitions": {}
+            },
+            {
+              "Parameters": {
+                "StoreInput": "False",
+                "InputTimeLimitSeconds": "60",
+                "Text": " "
+              },
+              "Identifier": "d725c0bd-8e25-47dd-b333-4cc15da7b4c2",
+              "Type": "GetParticipantInput",
+              "Transitions": {
+                "NextAction": "73432ebc-a3db-4d0b-b9f7-80c572a70230",
+                "Errors": [
+                  { "NextAction": "73432ebc-a3db-4d0b-b9f7-80c572a70230", "ErrorType": "InputTimeLimitExceeded" },
+                  { "NextAction": "73432ebc-a3db-4d0b-b9f7-80c572a70230", "ErrorType": "NoMatchingCondition" },
+                  { "NextAction": "73432ebc-a3db-4d0b-b9f7-80c572a70230", "ErrorType": "NoMatchingError" }
+                ]
+              }
+            },
+            {
+              "Parameters": {
+                "Attributes": {
+                  "voicemail": "true",
+                  "voicemail-destination": "<a queue ARN>",
+                  "phoneNumber": "$.CustomerEndpoint.Address"
+                },
+                "TargetContact": "Current"
+              },
+              "Identifier": "Set the voicemail attributes",
+              "Type": "UpdateContactAttributes",
+              "Transitions": {
+                "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+                "Errors": [{ "NextAction": "4a433176-5687-4323-8d6e-0e16e8bcbcd6", "ErrorType": "NoMatchingError" }]
+              }
+            },
+            {
+              "Parameters": {
+                "SkipWhenDTMFBufferEnabled": "false",
+                "SSML": "<speak>\n  <say-as interpret-as=\"expletive\">beep</say-as>\n</speak>"
+              },
+              "Identifier": "d63261bd-73a7-4184-a759-594fd42d0d9b",
+              "Type": "MessageParticipant",
+              "Transitions": {
+                "NextAction": "d725c0bd-8e25-47dd-b333-4cc15da7b4c2",
+                "Errors": [{ "NextAction": "d725c0bd-8e25-47dd-b333-4cc15da7b4c2", "ErrorType": "NoMatchingError" }]
+              }
+            },
+            {
+              "Parameters": {
+                "SkipWhenDTMFBufferEnabled": "false",
+                "Text": "Sorry, we cannot take your call at the moment, please leave a message after the tone."
+              },
+              "Identifier": "4a433176-5687-4323-8d6e-0e16e8bcbcd6",
+              "Type": "MessageParticipant",
+              "Transitions": {
+                "NextAction": "75b2f3b7-c2e6-449d-85d0-48ce46072092",
+                "Errors": [{ "NextAction": "75b2f3b7-c2e6-449d-85d0-48ce46072092", "ErrorType": "NoMatchingError" }]
+              }
+            },
+            {
+              "Parameters": {
+                "Attributes": {
+                  "voicemail-start-timestamp": "$.External.timestamp"
+                },
+                "TargetContact": "Current"
+              },
+              "Identifier": "01b72c74-c813-48ea-add2-ad115536aa46",
+              "Type": "UpdateContactAttributes",
+              "Transitions": {
+                "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b",
+                "Errors": [{ "NextAction": "d63261bd-73a7-4184-a759-594fd42d0d9b", "ErrorType": "NoMatchingError" }]
+              }
+            },
+            {
+              "Parameters": {
+                "RecordingBehavior": {
+                  "RecordedParticipants": [],
+                  "IVRRecordingBehavior": "Enabled"
+                }
+              },
+              "Identifier": "75b2f3b7-c2e6-449d-85d0-48ce46072092",
+              "Type": "UpdateContactRecordingBehavior",
+              "Transitions": {
+                "NextAction": "856c1c2b-7031-4e95-87ae-5e8522e68ad7"
+              }
+            },
+            {
+              "Parameters": {
+                "LambdaFunctionARN": "${TimestampFunction.Arn}",
+                "InvocationTimeLimitSeconds": "3",
+                "InvocationType": "SYNCHRONOUS",
+                "ResponseValidation": {
+                  "ResponseType": "STRING_MAP"
+                }
+              },
+              "Identifier": "856c1c2b-7031-4e95-87ae-5e8522e68ad7",
+              "Type": "InvokeLambdaFunction",
+              "Transitions": {
+                "NextAction": "01b72c74-c813-48ea-add2-ad115536aa46",
+                "Errors": [{ "NextAction": "01b72c74-c813-48ea-add2-ad115536aa46", "ErrorType": "NoMatchingError" }]
+              }
+            }
+          ]
+        }
+
+
   VoicemailFlow:
     Type: AWS::Connect::ContactFlow
     Properties:
@@ -436,18 +656,77 @@ Resources:
       Role: !GetAtt S3EventNotificationRole.Arn
       Code:
         ZipFile: |
-          const { S3Client, PutBucketNotificationConfigurationCommand } = require("@aws-sdk/client-s3");
+          const { S3Client, GetBucketNotificationConfigurationCommand, PutBucketNotificationConfigurationCommand } = require("@aws-sdk/client-s3");
           const https = require('https');
 
+          // The ARN of our Lambda is the stable identifier used to find and remove
+          // our notification entry during updates and deletes.
+          const OUR_LAMBDA_ARN = (config) =>
+            config.LambdaFunctionConfigurations &&
+            config.LambdaFunctionConfigurations.length > 0 &&
+            config.LambdaFunctionConfigurations[0].LambdaFunctionArn;
+
+          // Merge our desired LambdaFunctionConfiguration into the existing bucket
+          // notification config, replacing any prior entry that points to the same
+          // Lambda ARN (handles stack updates cleanly).
+          const mergeNotifications = (existing, desired) => {
+            const ourArn = OUR_LAMBDA_ARN(desired);
+            const merged = {
+              TopicConfigurations: existing.TopicConfigurations || [],
+              QueueConfigurations: existing.QueueConfigurations || [],
+              LambdaFunctionConfigurations: [
+                ...(existing.LambdaFunctionConfigurations || []).filter(
+                  cfg => cfg.LambdaFunctionArn !== ourArn
+                ),
+                ...(desired.LambdaFunctionConfigurations || [])
+              ],
+              EventBridgeConfiguration: existing.EventBridgeConfiguration || {}
+            };
+            // Strip empty arrays / objects so the API doesn't complain
+            if (!merged.EventBridgeConfiguration || Object.keys(merged.EventBridgeConfiguration).length === 0)
+              delete merged.EventBridgeConfiguration;
+            return merged;
+          };
+
+          // Remove our entry from the existing config (used on Delete).
+          const removeNotification = (existing, ourArn) => {
+            const updated = {
+              TopicConfigurations: existing.TopicConfigurations || [],
+              QueueConfigurations: existing.QueueConfigurations || [],
+              LambdaFunctionConfigurations: (existing.LambdaFunctionConfigurations || []).filter(
+                cfg => cfg.LambdaFunctionArn !== ourArn
+              ),
+              EventBridgeConfiguration: existing.EventBridgeConfiguration || {}
+            };
+            if (!updated.EventBridgeConfiguration || Object.keys(updated.EventBridgeConfiguration).length === 0)
+              delete updated.EventBridgeConfiguration;
+            return updated;
+          };
+
           exports.handler = async (event, context) => {
+            console.log('Event:', JSON.stringify(event));
             const s3Client = new S3Client();
-            if (event.RequestType === 'Delete') {
-              return await sendResponse(event, context, 'SUCCESS');
-            }
+            const bucket = event.ResourceProperties.BucketName;
+            const desired = event.ResourceProperties.NotificationConfiguration;
+            const ourArn = OUR_LAMBDA_ARN(desired);
+
             try {
+              // Always read the current configuration first
+              const { TopicConfigurations, QueueConfigurations, LambdaFunctionConfigurations, EventBridgeConfiguration } =
+                await s3Client.send(new GetBucketNotificationConfigurationCommand({ Bucket: bucket }));
+              const existing = { TopicConfigurations, QueueConfigurations, LambdaFunctionConfigurations, EventBridgeConfiguration };
+
+              let notificationConfig;
+              if (event.RequestType === 'Delete') {
+                notificationConfig = removeNotification(existing, ourArn);
+              } else {
+                // Create or Update: merge our entry, replacing any stale version of it
+                notificationConfig = mergeNotifications(existing, desired);
+              }
+
               await s3Client.send(new PutBucketNotificationConfigurationCommand({
-                Bucket: event.ResourceProperties.BucketName,
-                NotificationConfiguration: event.ResourceProperties.NotificationConfiguration
+                Bucket: bucket,
+                NotificationConfiguration: notificationConfig
               }));
               await sendResponse(event, context, 'SUCCESS');
             } catch (error) {
@@ -505,7 +784,9 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: s3:PutBucketNotification
+                Action:
+                  - s3:GetBucketNotification
+                  - s3:PutBucketNotification
                 Resource: !Sub arn:aws:s3:::${RecordingsBucketName}
         - !If
           - HasKMSKey
@@ -536,6 +817,10 @@ Outputs:
   VoicemailProcessorArn:
     Description: ARN of the Voicemail Processor Lambda function
     Value: !GetAtt VoicemailProcessor.Arn
+
+  VoicemailCaptureFlowId:
+    Description: ID of the Voicemail Capture contact flow
+    Value: !Ref VoicemailCaptureFlow
 
   VoicemailFlowId:
     Description: ID of the created Contact Flow

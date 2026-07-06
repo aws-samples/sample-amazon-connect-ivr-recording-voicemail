@@ -107,9 +107,9 @@ For agents or supervisors to receive notifications for new voicemails, this solu
 
 When a new recording lands in the Connect S3 bucket, this function:
 1. Extracts the Contact ID from the S3 object key
-2. Confirms the contact is a voicemail via `GetContactAttributes`
-3. Retrieves the recording start time via `DescribeContact`
-4. Calculates the offset between the recording start and `voicemail-start-timestamp`, then trims the WAV file from that point onwards (discarding any call audio that preceded the voicemail)
+2. Confirms the contact is a voicemail via `GetContactAttributes` — also retrieves `voicemail-start-timestamp`
+3. Retrieves `DisconnectTimestamp` via `DescribeContact` — this marks the end of the recording
+4. Computes `keepSeconds = DisconnectTimestamp − voicemail-start-timestamp` and trims the WAV to retain only the voicemail portion
 5. Writes the trimmed recording to the dedicated voicemail S3 bucket
 6. Generates a 48-hour pre-signed URL and creates an Amazon Connect task
 
@@ -297,6 +297,8 @@ For convenience, a CloudFormation template is provided for a more streamlined de
 The template creates the following resources:
 - A dedicated **voicemail recordings S3 bucket** (encrypted with SSE-S3 by default, or a customer-managed KMS key if provided)
 - The **VoicemailProcessor** Lambda function with all required IAM permissions
+- The **TimestampFunction** Lambda, invoked from the voicemail flow to capture the exact UNIX epoch at flow entry
+- The **Voicemail** capture contact flow (with the TimestampFunction ARN injected automatically)
 - The **Voicemail Notifications Routing** Amazon Connect contact flow
 - An S3 event notification (via a custom resource) on the Connect recordings bucket
 
@@ -316,28 +318,24 @@ The template creates the following resources:
    | `KMSKeyArn` | (Optional) ARN of the customer-managed KMS key used to encrypt the **Connect recordings** bucket. Leave empty if not applicable. |
    | `VoicemailBucketKMSKeyArn` | (Optional) ARN of the customer-managed KMS key to use for the **voicemail recordings** bucket. Leave empty to use SSE-S3 (AES-256). |
 
-5. Continue with the steps to create the stack. Once complete, note the `VoicemailRecordingsBucketName` value from the stack Outputs — this is where trimmed voicemail recordings will be stored.
+5. Continue with the steps to create the stack. Once complete, note the `VoicemailRecordingsBucketName` value from the stack Outputs — this is where trimmed voicemail recordings are stored.
 
-6. Download the [sample flow](./voicemail.json) from this repository
-7. Within the Amazon Connect console [import the flow](https://docs.aws.amazon.com/connect/latest/adminguide/contact-flow-import-export.html#how-to-import-export-contact-flows) and review its design
+6. Navigate to Channels on the left side and select **Phone numbers**. Assign a phone number to the **Voicemail** contact flow created by the stack.
 
 > [!IMPORTANT]
 > To be detected as a voicemail, a given contact *must have* the following contact attributes set:
 > - `voicemail` with a value set to `true`
 > - `voicemail-destination` with the ARN of the queue where the task notification should be routed (standard queue or agent queue are supported)
-> - `voicemail-start-timestamp` with the UNIX epoch time (in seconds) of when the contact entered the voicemail flow
+> - `voicemail-start-timestamp` with the UNIX epoch time (in seconds) of when the contact entered the voicemail flow — set automatically by the deployed flow via the TimestampFunction Lambda
 
-8. Select the first block, `Set Contact Attributes`, and update the `voicemail-destination` attribute with a queue ARN where the voicemail notifications will be directed.
+7. Select the **Voicemail** contact flow in the Connect console and update the `voicemail-destination` attribute in the `Set the voicemail attributes` block with a queue ARN where the voicemail notifications will be directed.
    - To find a queue ARN within the Amazon Connect console navigate to **Routing** on the left-side and select **Queues**. From here select a given queue and expand the 'Show additional queue information' option.
-9. Ensure `voicemail-start-timestamp` is set dynamically at the point the contact enters the voicemail flow (see Section 3.1 for details).
-10. **Save and publish** the flow.
-11. Navigate to Channels on the left side and select **Phone numbers**. Assign a phone number to the newly created flow.
 
 ### Test the implementation
 
 With your Amazon Connect flows, Lambda function and S3 event notification in place, you can now test the implementation.
 
-1. Dial the phone number associated to the flow at step 11 above. Leave a voicemail after the beep.
+1. Dial the phone number assigned at step 6 above. Leave a voicemail after the beep.
 2. Open the Amazon Connect CCP and accept the incoming Task. Select the URL within the Task to download the voicemail recording. The recording should contain only the voicemail message, with any prior call audio removed.
    - Note: Ensure the [routing profile](https://docs.aws.amazon.com/connect/latest/adminguide/routing-profiles.html) associated to your user can accept tasks from the queue you chose as the destination for this voicemail.
 
